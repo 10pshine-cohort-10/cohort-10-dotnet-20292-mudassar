@@ -272,10 +272,8 @@ npm run dev
 Run from the repository root:
 
 ```powershell
-# 1. Backend Release build with Roslyn/Sonar analyzers enforced as errors
-dotnet build Backend/TaskManager.sln -c Release --no-incremental -warnaserror
-
-# 2. Run all 127 xUnit unit & integration tests (with OpenCover coverage + TRX report)
+# 1. Run Test case's:
+dotnet build Backend/TaskManager.sln -c Release -warnaserror
 dotnet test Backend/TaskManager.sln -c Release --no-build --logger "trx;LogFileName=test-results.trx" --collect:"XPlat Code Coverage" -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=opencover
 
 # 3. Frontend ESLint quality gate (0 warnings allowed)
@@ -351,4 +349,20 @@ npm --prefix Frontend run build
 ### 6. Observability & Error Handling
 - **RFC 7807 `ProblemDetails`:** All expected domain errors (`400`, `401`, `403`, `404`, `409`) and unhandled server errors (`500`) return consistent `application/problem+json` payloads with `traceId`, preserving CORS headers and hiding stack traces outside Development.
 - **Structured Logging (Serilog):** Every HTTP request is logged once with final status code, latency, `UserId`, and `TraceId` through non-blocking Async Console and daily rolling File sinks.
+
+---
+
+## Application Screenshots
+
+### Login
+![Login Screen](Frontend/screens/Login.png)
+
+### Dashboard
+![Dashboard Screen](Frontend/screens/Dash.png)
+
+### Tasks (Search, Filters, Real-Time Live Updates & Export/Import)
+![Tasks Screen](Frontend/screens/Tasks.png)
+
+### User Profile
+![User Profile Screen](Frontend/screens/Profile.png)
 
