@@ -49,7 +49,7 @@ function ensureLocalAspNetDevCert() {
     fs.mkdirSync(certDir, { recursive: true, mode: 0o700 });
     execFileSync(
       "dotnet",
-      ["dev-certs", "https", "-ep", certPath, "--format", "Pem", "--no-password"],
+      ["dev-certs", "https", "-ep", certPath, "--format", "Pem"],
       { stdio: "ignore" }
     );
     return fs.existsSync(certPath) ? certPath : undefined;
@@ -69,12 +69,12 @@ function createProxyAgent(caPath) {
   }
 }
 
-export default defineConfig(({ command, mode }) => {
+export default defineConfig(({ command, mode, isPreview }) => {
   const env = loadEnv(mode, process.cwd(), "");
   const apiTarget = env.VITE_DEV_API_TARGET || "https://localhost:5001";
   validateApiTarget(apiTarget);
   let caPath = env.VITE_DEV_CA_CERT || env.NODE_EXTRA_CA_CERTS;
-  if (!caPath && command === "serve" && isHttpsUrl(apiTarget) && isLoopbackUrl(apiTarget)) {
+  if (!caPath && command === "serve" && !isPreview && isHttpsUrl(apiTarget) && isLoopbackUrl(apiTarget)) {
     caPath = ensureLocalAspNetDevCert();
   }
   const proxyAgent = isHttpsUrl(apiTarget) ? createProxyAgent(caPath) : undefined;
