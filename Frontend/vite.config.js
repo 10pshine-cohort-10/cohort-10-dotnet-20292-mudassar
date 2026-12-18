@@ -45,50 +45,60 @@ function validateApiTarget(targetUrl) {
 
 function resolveDotnetExecutable() {
   const exeName = process.platform === "win32" ? "dotnet.exe" : "dotnet";
-  const candidates =
-    process.platform === "win32"
+  const pathDirs = (process.env.PATH || "").split(path.delimiter).filter(Boolean);
+  const candidates = [
+    ...(process.env.DOTNET_ROOT ? [path.join(process.env.DOTNET_ROOT, exeName)] : []),
+    ...(process.platform === "win32"
       ? [
           path.join(process.env.ProgramFiles || String.raw`C:\Program Files`, "dotnet", exeName),
           path.join(process.env["ProgramFiles(x86)"] || String.raw`C:\Program Files (x86)`, "dotnet", exeName),
         ]
-      : ["/usr/bin/dotnet", "/usr/local/share/dotnet/dotnet", "/usr/share/dotnet/dotnet"];
+      : ["/usr/bin/dotnet", "/usr/local/share/dotnet/dotnet", "/usr/share/dotnet/dotnet"]),
+    path.join(os.homedir(), ".dotnet", exeName),
+    ...pathDirs.map((dir) => path.join(dir, exeName)),
+  ];
 
   return candidates.find((candidate) => fs.existsSync(candidate));
 }
 
-function ensureLocalAspNetDevCert() {
+function loadLocalAspNetDevCertPem() {
   const dotnetExe = resolveDotnetExecutable();
   if (!dotnetExe) {
     return undefined;
   }
-  const certDir = path.join(os.homedir(), ".aspnet", "https");
-  const certPath = path.join(certDir, "dev-cert.pem");
-  const keyPath = path.join(certDir, "dev-cert.key");
+  let tempDir;
   try {
-    fs.mkdirSync(certDir, { recursive: true, mode: 0o700 });
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "taskflow-dev-cert-"));
+    const certPath = path.join(tempDir, "dev-cert.pem");
     execFileSync(
       dotnetExe,
       ["dev-certs", "https", "-ep", certPath, "--format", "Pem"],
       { stdio: "ignore" }
     );
-    fs.rmSync(keyPath, { force: true });
-    return fs.existsSync(certPath) ? certPath : undefined;
+    return fs.existsSync(certPath) ? fs.readFileSync(certPath, "utf8") : undefined;
   } catch (err) {
     console.warn(`[vite] Unable to export ASP.NET Core dev certificate: ${err.message}`);
     return undefined;
+  } finally {
+    if (tempDir) {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
   }
 }
 
-function createProxyAgent(caPath, { supplementDefaultRoots = false } = {}) {
-  if (!caPath) return undefined;
-  try {
-    const customCa = fs.readFileSync(caPath, "utf8");
-    const ca = supplementDefaultRoots ? [...tls.rootCertificates, customCa] : customCa;
-    return new https.Agent({ ca });
-  } catch (err) {
-    console.warn(`[vite] Unable to read CA certificate at "${caPath}": ${err.message}`);
-    return undefined;
+function createProxyAgent({ caPath, inlineCaPem }) {
+  if (caPath) {
+    try {
+      return new https.Agent({ ca: fs.readFileSync(caPath, "utf8") });
+    } catch (err) {
+      console.warn(`[vite] Unable to read CA certificate at "${caPath}": ${err.message}`);
+      return undefined;
+    }
   }
+  if (inlineCaPem) {
+    return new https.Agent({ ca: [...tls.rootCertificates, inlineCaPem] });
+  }
+  return undefined;
 }
 
 export default defineConfig(({ command, mode, isPreview }) => {
@@ -96,12 +106,12 @@ export default defineConfig(({ command, mode, isPreview }) => {
   const apiTarget = env.VITE_DEV_API_TARGET || "https://localhost:5001";
   validateApiTarget(apiTarget);
   const explicitCaPath = env.VITE_DEV_CA_CERT || env.NODE_EXTRA_CA_CERTS;
-  const autoCaPath =
+  const inlineCaPem =
     !explicitCaPath && command === "serve" && !isPreview && isHttpsUrl(apiTarget) && isLoopbackUrl(apiTarget)
-      ? ensureLocalAspNetDevCert()
+      ? loadLocalAspNetDevCertPem()
       : undefined;
   const proxyAgent = isHttpsUrl(apiTarget)
-    ? createProxyAgent(explicitCaPath || autoCaPath, { supplementDefaultRoots: Boolean(autoCaPath) })
+    ? createProxyAgent({ caPath: explicitCaPath, inlineCaPem })
     : undefined;
 
   return {
