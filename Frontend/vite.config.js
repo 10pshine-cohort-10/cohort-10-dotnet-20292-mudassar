@@ -58,7 +58,14 @@ function resolveDotnetExecutable() {
     ...pathDirs.map((dir) => path.join(dir, exeName)),
   ];
 
-  return candidates.find((candidate) => fs.existsSync(candidate));
+  return candidates.find((candidate) => {
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK);
+      return fs.statSync(candidate).isFile();
+    } catch {
+      return false;
+    }
+  });
 }
 
 function loadLocalAspNetDevCertPem() {
@@ -86,6 +93,13 @@ function loadLocalAspNetDevCertPem() {
   }
 }
 
+function getDefaultCaCertificates() {
+  if (typeof tls.getCACertificates === "function") {
+    return tls.getCACertificates("default");
+  }
+  return tls.rootCertificates;
+}
+
 function createProxyAgent({ caPath, inlineCaPem }) {
   if (caPath) {
     try {
@@ -96,7 +110,7 @@ function createProxyAgent({ caPath, inlineCaPem }) {
     }
   }
   if (inlineCaPem) {
-    return new https.Agent({ ca: [...tls.rootCertificates, inlineCaPem] });
+    return new https.Agent({ ca: [...getDefaultCaCertificates(), inlineCaPem] });
   }
   return undefined;
 }
