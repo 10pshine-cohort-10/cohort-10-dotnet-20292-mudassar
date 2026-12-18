@@ -3,6 +3,7 @@ import fs from "node:fs";
 import https from "node:https";
 import os from "node:os";
 import path from "node:path";
+import tls from "node:tls";
 import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 
@@ -42,27 +43,48 @@ function validateApiTarget(targetUrl) {
   );
 }
 
+function resolveDotnetExecutable() {
+  const exeName = process.platform === "win32" ? "dotnet.exe" : "dotnet";
+  const candidates =
+    process.platform === "win32"
+      ? [
+          path.join(process.env.ProgramFiles || String.raw`C:\Program Files`, "dotnet", exeName),
+          path.join(process.env["ProgramFiles(x86)"] || String.raw`C:\Program Files (x86)`, "dotnet", exeName),
+        ]
+      : ["/usr/bin/dotnet", "/usr/local/share/dotnet/dotnet", "/usr/share/dotnet/dotnet"];
+
+  return candidates.find((candidate) => fs.existsSync(candidate));
+}
+
 function ensureLocalAspNetDevCert() {
+  const dotnetExe = resolveDotnetExecutable();
+  if (!dotnetExe) {
+    return undefined;
+  }
   const certDir = path.join(os.homedir(), ".aspnet", "https");
   const certPath = path.join(certDir, "dev-cert.pem");
+  const keyPath = path.join(certDir, "dev-cert.key");
   try {
     fs.mkdirSync(certDir, { recursive: true, mode: 0o700 });
     execFileSync(
-      "dotnet",
+      dotnetExe,
       ["dev-certs", "https", "-ep", certPath, "--format", "Pem"],
       { stdio: "ignore" }
     );
+    fs.rmSync(keyPath, { force: true });
     return fs.existsSync(certPath) ? certPath : undefined;
   } catch (err) {
     console.warn(`[vite] Unable to export ASP.NET Core dev certificate: ${err.message}`);
-    return fs.existsSync(certPath) ? certPath : undefined;
+    return undefined;
   }
 }
 
-function createProxyAgent(caPath) {
+function createProxyAgent(caPath, { supplementDefaultRoots = false } = {}) {
   if (!caPath) return undefined;
   try {
-    return new https.Agent({ ca: fs.readFileSync(caPath) });
+    const customCa = fs.readFileSync(caPath, "utf8");
+    const ca = supplementDefaultRoots ? [...tls.rootCertificates, customCa] : customCa;
+    return new https.Agent({ ca });
   } catch (err) {
     console.warn(`[vite] Unable to read CA certificate at "${caPath}": ${err.message}`);
     return undefined;
@@ -73,11 +95,14 @@ export default defineConfig(({ command, mode, isPreview }) => {
   const env = loadEnv(mode, process.cwd(), "");
   const apiTarget = env.VITE_DEV_API_TARGET || "https://localhost:5001";
   validateApiTarget(apiTarget);
-  let caPath = env.VITE_DEV_CA_CERT || env.NODE_EXTRA_CA_CERTS;
-  if (!caPath && command === "serve" && !isPreview && isHttpsUrl(apiTarget) && isLoopbackUrl(apiTarget)) {
-    caPath = ensureLocalAspNetDevCert();
-  }
-  const proxyAgent = isHttpsUrl(apiTarget) ? createProxyAgent(caPath) : undefined;
+  const explicitCaPath = env.VITE_DEV_CA_CERT || env.NODE_EXTRA_CA_CERTS;
+  const autoCaPath =
+    !explicitCaPath && command === "serve" && !isPreview && isHttpsUrl(apiTarget) && isLoopbackUrl(apiTarget)
+      ? ensureLocalAspNetDevCert()
+      : undefined;
+  const proxyAgent = isHttpsUrl(apiTarget)
+    ? createProxyAgent(explicitCaPath || autoCaPath, { supplementDefaultRoots: Boolean(autoCaPath) })
+    : undefined;
 
   return {
     plugins: [react()],
