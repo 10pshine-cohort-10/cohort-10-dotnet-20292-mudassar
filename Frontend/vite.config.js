@@ -1,5 +1,8 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import https from "node:https";
+import os from "node:os";
+import path from "node:path";
 import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 
@@ -8,6 +11,14 @@ const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 function isHttpsUrl(targetUrl) {
   try {
     return new URL(targetUrl).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function isLoopbackUrl(targetUrl) {
+  try {
+    return LOOPBACK_HOSTS.has(new URL(targetUrl).hostname.toLowerCase());
   } catch {
     return false;
   }
@@ -31,6 +42,23 @@ function validateApiTarget(targetUrl) {
   );
 }
 
+function ensureLocalAspNetDevCert() {
+  const certDir = path.join(os.homedir(), ".aspnet", "https");
+  const certPath = path.join(certDir, "dev-cert.pem");
+  try {
+    fs.mkdirSync(certDir, { recursive: true, mode: 0o700 });
+    execFileSync(
+      "dotnet",
+      ["dev-certs", "https", "-ep", certPath, "--format", "Pem", "--no-password"],
+      { stdio: "ignore" }
+    );
+    return fs.existsSync(certPath) ? certPath : undefined;
+  } catch (err) {
+    console.warn(`[vite] Unable to export ASP.NET Core dev certificate: ${err.message}`);
+    return fs.existsSync(certPath) ? certPath : undefined;
+  }
+}
+
 function createProxyAgent(caPath) {
   if (!caPath) return undefined;
   try {
@@ -41,11 +69,14 @@ function createProxyAgent(caPath) {
   }
 }
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
   const apiTarget = env.VITE_DEV_API_TARGET || "https://localhost:5001";
   validateApiTarget(apiTarget);
-  const caPath = env.VITE_DEV_CA_CERT || env.NODE_EXTRA_CA_CERTS;
+  let caPath = env.VITE_DEV_CA_CERT || env.NODE_EXTRA_CA_CERTS;
+  if (!caPath && command === "serve" && isHttpsUrl(apiTarget) && isLoopbackUrl(apiTarget)) {
+    caPath = ensureLocalAspNetDevCert();
+  }
   const proxyAgent = isHttpsUrl(apiTarget) ? createProxyAgent(caPath) : undefined;
 
   return {
